@@ -98,13 +98,13 @@ function loginPage(){
     boot();
   };
 }
-let tab='students', students=[];
+let tab='students', students=[], isSuper=false;
 async function adminPage(user){
   $('#who').innerHTML=`${esc(user.email)} <button class="ghost" id="out" style="padding:4px 10px;margin:0 8px">خروج</button>`;
   $('#out').onclick=async()=>{await db.auth.signOut();location.reload()};
-  app.innerHTML=`<div class="tabs">${[['students','الطلاب'],['sessions','السيشنز'],['points','النقاط'],['ledger','السجل']].map(([k,l])=>`<button data-t="${k}" class="${tab===k?'on':''}">${l}</button>`).join('')}</div><div id="pane"></div>`;
+  app.innerHTML=`<div class="tabs">${[['students','الطلاب'],['sessions','السيشنز'],['points','النقاط'],['ledger','السجل'],...(isSuper?[['admins','الأدمنز']]:[]),['account','حسابي']].map(([k,l])=>`<button data-t="${k}" class="${tab===k?'on':''}">${l}</button>`).join('')}</div><div id="pane"></div>`;
   app.querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>{tab=b.dataset.t;adminPage(user)});
-  ({students:studentsTab,sessions:sessionsTab,points:pointsTab,ledger:ledgerTab})[tab](user);
+  ({students:studentsTab,sessions:sessionsTab,points:pointsTab,ledger:ledgerTab,admins:adminsTab,account:accountTab})[tab](user);
 }
 const newCode=()=>'SYS-'+Array.from(crypto.getRandomValues(new Uint8Array(6))).map(b=>'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[b%32]).join('');
 
@@ -136,7 +136,7 @@ async function sessionsTab(){
   <button id="add">أنشئ السيشن</button><div id="res"></div></div>
   <div class="card wrap"><h2>السيشنز</h2><table><tr><th>السيشن</th><th>النوع</th><th>تاريخ الإنشاء</th><th>الحضور</th><th>الحالة</th><th></th></tr>
   ${list.map(s=>`<tr><td>${esc(s.title)}</td><td>${s.type==='online'?'أونلاين':'أوفلاين'}</td><td>${fmt(s.created_at)}</td><td>${s.attendance[0].count}</td><td>${{pending:'لسه ما اشتغلتش',open:'شغالة (التسجيل مفتوح)',closed:'مقفولة'}[s.status]}</td>
-  <td><button class="alt" data-qr="${s.qr_token}" data-ti="${esc(s.title)}">QR</button> ${s.status==='pending'?`<button data-open="${s.id}">تشغيل</button>`:''}${s.status==='open'?`<button class="warn" data-close="${s.id}">قفل وحساب الغياب</button>`:''}</td></tr>`).join('')}</table></div>`;
+  <td><button class="alt" data-qr="${s.qr_token}" data-ti="${esc(s.title)}">QR</button> ${s.status==='pending'?`<button data-open="${s.id}">تشغيل</button>`:''}${s.status==='open'?`<button class="warn" data-close="${s.id}">قفل وحساب الغياب</button>`:''}${isSuper?` <button class="warn" data-delsess="${s.id}" data-ti2="${esc(s.title)}">مسح السيشن</button>`:''}</td></tr>`).join('')}</table></div>`;
   $('#add').onclick=async()=>{
     const t=$('#st').value.trim(); if(!t){$('#res').className='msg bad';$('#res').textContent='اكتب اسم السيشن.';return}
     const {error}=await db.from('sessions').insert({title:t,type:$('#ty').value});
@@ -155,6 +155,11 @@ async function sessionsTab(){
   });
   document.querySelectorAll('[data-open]').forEach(b=>b.onclick=async()=>{
     const {error}=await db.from('sessions').update({status:'open'}).eq('id',b.dataset.open);
+    if(error)return alert('خطأ: '+error.message); sessionsTab();
+  });
+  document.querySelectorAll('[data-delsess]').forEach(b=>b.onclick=async()=>{
+    if(!confirm('هتمسح سيشن "'+b.dataset.ti2+'" نهائي مع حضورها وكل النقاط المرتبطة بيها. متأكد؟'))return;
+    const {error}=await db.rpc('delete_session',{p_session_id:b.dataset.delsess});
     if(error)return alert('خطأ: '+error.message); sessionsTab();
   });
   document.querySelectorAll('[data-close]').forEach(b=>b.onclick=async()=>{
@@ -189,6 +194,49 @@ async function ledgerTab(){
   ${(data||[]).map(r=>`<tr><td>${fmt(r.created_at)}</td><td>${esc(r.students.full_name)}</td><td>${esc(r.reason)}</td><td>${pts(r.points)}</td><td>${{auto:'تلقائي',manual:'يدوي',correction:'تصحيح'}[r.source]}</td></tr>`).join('')}</table></div>`;
 }
 
+const genPw=()=>Array.from(crypto.getRandomValues(new Uint8Array(12))).map(b=>'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789'[b%54]).join('')+'#7';
+const say=(el,ok,t)=>{el.className='msg '+(ok?'ok':'bad');el.textContent=t};
+
+function accountTab(user){
+  $('#pane').innerHTML=`<div class="card"><h2>تغيير الباسورد</h2><small>${esc(user.email)}</small>
+  <label>الباسورد الجديد (8 حروف على الأقل)</label><input id="np" type="password" style="direction:ltr" autocomplete="new-password">
+  <label>أكّد الباسورد</label><input id="np2" type="password" style="direction:ltr" autocomplete="new-password">
+  <button id="go">حفظ</button><div id="res"></div></div>`;
+  $('#go').onclick=async()=>{
+    const a=$('#np').value,b=$('#np2').value,r=$('#res');
+    if(a.length<8)return say(r,false,'الباسورد لازم يكون 8 حروف على الأقل.');
+    if(a!==b)return say(r,false,'الباسوردين مش زي بعض.');
+    const {error}=await db.auth.updateUser({password:a});
+    if(error)return say(r,false,/same/i.test(error.message)?'الباسورد ده هو نفس الحالي. اختار واحد جديد.':'خطأ: '+error.message);
+    say(r,true,'اتغيّر الباسورد.'); $('#np').value=$('#np2').value='';
+  };
+}
+
+async function adminsTab(user){
+  const {data}=await db.rpc('list_admins'); const list=data||[];
+  $('#pane').innerHTML=`<div class="card"><h2>إضافة أدمن</h2>
+  <input id="an" placeholder="الاسم"><input id="ae" type="email" placeholder="الإيميل" style="direction:ltr">
+  <input id="ap" placeholder="الباسورد (8 حروف على الأقل)" style="direction:ltr" value="${genPw()}">
+  <select id="ar"><option value="admin">أدمن عادي</option><option value="super">سوبر أدمن</option></select>
+  <button id="add">إضافة</button> <button class="alt" id="gen">باسورد عشوائي</button><div id="res"></div>
+  <small>لو الإيميل موجود قبل كده، هيتغير باسورده ودوره. وده بيستخدم لو حد نسي الباسورد.</small></div>
+  <div class="card wrap"><h2>الأدمنز (${list.length})</h2><table><tr><th>الاسم</th><th>الإيميل</th><th>الدور</th><th></th></tr>
+  ${list.map(a=>`<tr><td>${esc(a.full_name)}</td><td style="direction:ltr">${esc(a.email)}</td><td>${a.role==='super'?'سوبر أدمن':'أدمن'}</td><td>${a.user_id===user.id?'<small>(إنت)</small>':`<button class="warn" data-rm="${a.user_id}" data-nm="${esc(a.full_name||a.email)}" style="padding:4px 12px">إزالة</button>`}</td></tr>`).join('')}</table></div>`;
+  $('#gen').onclick=()=>{$('#ap').value=genPw()};
+  $('#add').onclick=async()=>{
+    const r=$('#res'),email=$('#ae').value.trim(),pw=$('#ap').value,name=$('#an').value.trim();
+    if(!name||!email)return say(r,false,'اكتب الاسم والإيميل.');
+    const {error}=await db.rpc('create_admin',{p_email:email,p_password:pw,p_name:name,p_role:$('#ar').value});
+    if(error)return say(r,false,'خطأ: '+error.message);
+    await adminsTab(user); say($('#res'),true,`اتضاف. الإيميل: ${email.toLowerCase()} | الباسورد: ${pw}`);
+  };
+  document.querySelectorAll('[data-rm]').forEach(b=>b.onclick=async()=>{
+    if(!confirm('هتشيل صلاحيات '+b.dataset.nm+'. متأكد؟'))return;
+    const {error}=await db.rpc('remove_admin',{p_user_id:b.dataset.rm});
+    if(error)return alert('خطأ: '+error.message); adminsTab(user);
+  });
+}
+
 /* ---------- Router ---------- */
 async function boot(){
   if(params.get('t'))return attendPage(params.get('t'));
@@ -197,6 +245,7 @@ async function boot(){
   if(!session)return loginPage();
   const {data:isAdmin}=await db.rpc('is_admin');
   if(!isAdmin){await db.auth.signOut();return loginPage()}
+  const {data:sup}=await db.rpc('is_super'); isSuper=!!sup;
   adminPage(session.user);
 }
 boot();
