@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SYS HR - نظام الحضور</title>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;600;700&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<style>
+:root{--ink:#111;--bg:#0d0d0d;--card:#fff;--teal:#ffc400;--amber:#ffc400;--red:#c0392b;--line:#e3e3e3;--yel:#ffc400}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:#fff;font-family:'IBM Plex Sans Arabic',Tahoma,sans-serif;line-height:1.7}
+header{background:#000;color:var(--yel);border-bottom:3px solid var(--yel);padding:14px 18px;display:flex;justify-content:space-between;align-items:center}
+header b{font-size:20px;letter-spacing:.5px}
+main{max-width:900px;margin:0 auto;padding:16px}
+.card{background:var(--card);color:#111;border:1px solid var(--line);border-top:4px solid var(--yel);border-radius:10px;padding:16px;margin-bottom:14px}
+h2{margin:0 0 10px;font-size:18px}
+input,select,textarea,button{font:inherit;padding:10px 12px;border:1px solid var(--line);border-radius:8px;width:100%;margin:4px 0 8px;background:#fff;color:var(--ink)}
+button{background:var(--yel);color:#000;border:0;font-weight:600;cursor:pointer;width:auto;padding:10px 18px}
+button.alt{background:#111;color:var(--yel)} button.warn{background:var(--red);color:#fff} button.ghost{background:transparent;color:var(--yel);border:1px solid var(--yel)}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--amber);outline-offset:1px}
+.row{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px}
+.tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px}
+.tabs button{background:#1a1a1a;color:#fff;border:1px solid #333}
+.tabs button.on{background:var(--yel);color:#000;border-color:var(--yel)}
+.wrap{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+th{background:#f6f6f6}
+.pos{color:#1a7f37;font-weight:700}.neg{color:var(--red);font-weight:700}
+.msg{padding:12px;border-radius:8px;margin-top:10px;font-weight:600}
+.ok{background:#e4f5e8;color:#14532d}.bad{background:#f8e1dc;color:#8a2f21}
+dialog{background:#fff;color:#111;border:0;border-top:5px solid var(--yel);border-radius:12px;padding:20px;max-width:92vw;text-align:center}
+dialog::backdrop{background:rgba(18,48,59,.6)}
+#qrbox{display:flex;justify-content:center;margin:12px 0;padding:10px;background:#fff}
+.big{font-size:32px;font-weight:700}
+small{color:#777} p small,.card small{color:#666} main>p small{color:#bbb} a{color:var(--yel)}
+</style>
+</head>
+<body>
+<header><b>SYS HR</b><span id="who"></span></header>
+<main id="app"></main>
+<dialog id="dlg"><h2 id="dtitle"></h2><div id="qrbox"></div><small id="dlink" style="word-break:break-all;display:block;max-width:300px;margin:auto"></small><br><button class="alt" onclick="dlg.close()">إغلاق</button></dialog>
+
+<script>
+const SUPABASE_URL='https://lyfhdyhxqrgvdoongyfx.supabase.co';
+const SUPABASE_KEY='sb_publishable_deV-UUtcJZVbQwuSyM6y4w_inb2ht7B';
+const db=supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
+const $=s=>document.querySelector(s), app=$('#app'), dlg=$('#dlg');
+const esc=t=>String(t??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmt=d=>new Date(d).toLocaleString('ar-EG',{dateStyle:'medium',timeStyle:'short'});
+const pts=n=>`<span class="${n>=0?'pos':'neg'}">${n>0?'+':''}${n}</span>`;
+const params=new URLSearchParams(location.search);
+
+/* ---------- Student: attendance via QR ---------- */
+function attendPage(token){
+  app.innerHTML=`<div class="card"><h2>تسجيل الحضور</h2>
+  <label>كود الطالب (ID)</label><input id="code" placeholder="SYS-XXXXXX" autocomplete="off" style="direction:ltr;text-transform:uppercase">
+  <button id="go">سجّل حضوري</button><div id="res"></div></div>
+  <p><small>عايز تشوف نقاطك؟ <a href="?record=1">سجل النقاط</a></small></p>`;
+  const saved=localStorage.getItem('sys_code'); if(saved)$('#code').value=saved;
+  $('#go').onclick=async()=>{
+    const code=$('#code').value.trim(); if(!code)return;
+    const {data,error}=await db.rpc('mark_attendance',{p_token:token,p_student_code:code});
+    const r=$('#res'); const m={invalid_qr:'الـ QR ده مش صحيح.',session_not_open:'السيشن لسه ما اشتغلتش أو اتقفلت. كلم الـ HR.',unknown_student:'الكود ده مش موجود. راجع الـ ID مع الـ HR.'};
+    if(error){r.className='msg bad';r.textContent='حصلت مشكلة في الاتصال. جرب تاني.';return}
+    if(!data.ok){r.className='msg bad';r.textContent=m[data.code]||'تعذّر التسجيل.';return}
+    localStorage.setItem('sys_code',code.toUpperCase());
+    r.className='msg ok';
+    r.textContent=data.code==='already_registered'?`${data.name}، حضورك متسجل قبل كده في ${data.session}.`:`تم تسجيل حضورك يا ${data.name} في ${data.session}.`;
+  };
+}
+
+/* ---------- Student: personal record ---------- */
+function recordPage(){
+  app.innerHTML=`<div class="card"><h2>سجل نقاطي</h2><label>كود الطالب (ID)</label>
+  <input id="code" style="direction:ltr;text-transform:uppercase"><button id="go">اعرض السجل</button></div><div id="out"></div>`;
+  const saved=localStorage.getItem('sys_code'); if(saved)$('#code').value=saved;
+  $('#go').onclick=async()=>{
+    const {data,error}=await db.rpc('student_record',{p_student_code:$('#code').value});
+    if(error){$('#out').innerHTML='<div class="msg bad">حصلت مشكلة. جرب تاني.</div>';return}
+    if(!data.length){$('#out').innerHTML='<div class="msg bad">مفيش سجل لهذا الكود.</div>';return}
+    const total=data[data.length-1].running_total;
+    $('#out').innerHTML=`<div class="card"><div>مجموع نقاطك</div><div class="big">${total}</div></div>
+    <div class="card wrap"><table><tr><th>التاريخ</th><th>السبب</th><th>النقاط</th><th>الإجمالي</th></tr>
+    ${data.slice().reverse().map(r=>`<tr><td>${fmt(r.created_at)}</td><td>${esc(r.reason)}${r.source!=='auto'?' <small>(يدوي)</small>':''}</td><td>${pts(r.points)}</td><td>${r.running_total}</td></tr>`).join('')}</table></div>`;
+  };
+}
+
+/* ---------- Admin ---------- */
+function loginPage(){
+  app.innerHTML=`<div class="card"><h2>دخول الأدمن</h2><label>الإيميل</label><input id="em" type="email" style="direction:ltr">
+  <label>الباسورد</label><input id="pw" type="password" style="direction:ltr"><button id="go">دخول</button><div id="res"></div></div>`;
+  $('#go').onclick=async()=>{
+    const {error}=await db.auth.signInWithPassword({email:$('#em').value,password:$('#pw').value});
+    if(error){$('#res').className='msg bad';$('#res').textContent=/fetch|network/i.test(error.message)?'مفيش اتصال بالسيرفر. افتح الملف من رابط على الإنترنت مش من داخل تطبيق Claude.':'الإيميل أو الباسورد غلط.';return}
+    boot();
+  };
+}
+let tab='students', students=[];
+async function adminPage(user){
+  $('#who').innerHTML=`${esc(user.email)} <button class="ghost" id="out" style="padding:4px 10px;margin:0 8px">خروج</button>`;
+  $('#out').onclick=async()=>{await db.auth.signOut();location.reload()};
+  app.innerHTML=`<div class="tabs">${[['students','الطلاب'],['sessions','السيشنز'],['points','النقاط'],['ledger','السجل']].map(([k,l])=>`<button data-t="${k}" class="${tab===k?'on':''}">${l}</button>`).join('')}</div><div id="pane"></div>`;
+  app.querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>{tab=b.dataset.t;adminPage(user)});
+  ({students:studentsTab,sessions:sessionsTab,points:pointsTab,ledger:ledgerTab})[tab](user);
+}
+const newCode=()=>'SYS-'+Array.from(crypto.getRandomValues(new Uint8Array(6))).map(b=>'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[b%32]).join('');
+
+async function studentsTab(){
+  const {data}=await db.from('student_balances').select('*').order('full_name');
+  students=data||[];
+  $('#pane').innerHTML=`<div class="card"><h2>إضافة طالب</h2><small>اكتب اسم الطالب، ولو عايز تضيف أكتر من واحد اكتب كل اسم في سطر. الكود بيتولّد تلقائي.</small>
+  <textarea id="names" rows="3" placeholder="اسم الطالب"></textarea><button id="add">+ إضافة</button><div id="res"></div></div>
+  <div class="card wrap"><h2>الطلاب (${students.length})</h2><table><tr><th>الاسم</th><th>الكود</th><th>النقاط</th><th></th></tr>
+  ${students.map(s=>`<tr><td>${esc(s.full_name)}</td><td style="direction:ltr">${esc(s.student_code)}</td><td>${pts(Number(s.total_points))}</td><td><button class="warn" data-del="${s.student_id}" data-nm="${esc(s.full_name)}" style="padding:4px 12px">مسح</button></td></tr>`).join('')}</table></div>`;
+  document.querySelectorAll('[data-del]').forEach(b=>b.onclick=async()=>{
+    if(!confirm('هتمسح '+b.dataset.nm+' نهائي مع كل حضوره ونقاطه. متأكد؟'))return;
+    const {error}=await db.rpc('delete_student',{p_student_id:b.dataset.del});
+    if(error)return alert('خطأ: '+error.message); studentsTab();
+  });
+  $('#add').onclick=async()=>{
+    const names=$('#names').value.split('\n').map(x=>x.trim()).filter(Boolean); if(!names.length)return;
+    const {error}=await db.from('students').insert(names.map(n=>({full_name:n,student_code:newCode()})));
+    if(error){$('#res').className='msg bad';$('#res').textContent='خطأ: '+error.message;return}
+    studentsTab();
+  };
+}
+
+async function sessionsTab(){
+  const {data}=await db.from('sessions').select('*, attendance(count)').order('created_at',{ascending:false});
+  const list=data||[];
+  $('#pane').innerHTML=`<div class="card"><h2>سيشن جديدة</h2>
+  <input id="st" placeholder="اسم السيشن"><select id="ty"><option value="offline">أوفلاين</option><option value="online">أونلاين</option></select>
+  <button id="add">أنشئ السيشن</button><div id="res"></div></div>
+  <div class="card wrap"><h2>السيشنز</h2><table><tr><th>السيشن</th><th>النوع</th><th>تاريخ الإنشاء</th><th>الحضور</th><th>الحالة</th><th></th></tr>
+  ${list.map(s=>`<tr><td>${esc(s.title)}</td><td>${s.type==='online'?'أونلاين':'أوفلاين'}</td><td>${fmt(s.created_at)}</td><td>${s.attendance[0].count}</td><td>${{pending:'لسه ما اشتغلتش',open:'شغالة (التسجيل مفتوح)',closed:'مقفولة'}[s.status]}</td>
+  <td><button class="alt" data-qr="${s.qr_token}" data-ti="${esc(s.title)}">QR</button> ${s.status==='pending'?`<button data-open="${s.id}">تشغيل</button>`:''}${s.status==='open'?`<button class="warn" data-close="${s.id}">قفل وحساب الغياب</button>`:''}</td></tr>`).join('')}</table></div>`;
+  $('#add').onclick=async()=>{
+    const t=$('#st').value.trim(); if(!t){$('#res').className='msg bad';$('#res').textContent='اكتب اسم السيشن.';return}
+    const {error}=await db.from('sessions').insert({title:t,type:$('#ty').value});
+    if(error){$('#res').className='msg bad';$('#res').textContent='خطأ: '+error.message;return}
+    sessionsTab();
+  };
+  document.querySelectorAll('[data-qr]').forEach(b=>b.onclick=()=>{
+    let base=location.href.split('?')[0].split('#')[0];
+    if(!/^https?:/.test(base)){
+      base=localStorage.getItem('sys_site')||prompt('الصفحة مفتوحة من ملف على الموبايل. الصق رابط الموقع بعد ما ترفعه على Netlify:')||'';
+      base=base.trim().split('?')[0]; if(!/^https?:/.test(base))return alert('لازم رابط الموقع يبدأ بـ https://');
+      localStorage.setItem('sys_site',base);
+    }
+    const url=base+'?t='+b.dataset.qr;
+    $('#dtitle').textContent=b.dataset.ti; $('#qrbox').innerHTML=''; new QRCode($('#qrbox'),{text:url,width:260,height:260}); $('#dlink').textContent=url; $('#dlink').onclick=()=>navigator.clipboard?.writeText(url); dlg.showModal();
+  });
+  document.querySelectorAll('[data-open]').forEach(b=>b.onclick=async()=>{
+    const {error}=await db.from('sessions').update({status:'open'}).eq('id',b.dataset.open);
+    if(error)return alert('خطأ: '+error.message); sessionsTab();
+  });
+  document.querySelectorAll('[data-close]').forEach(b=>b.onclick=async()=>{
+    if(!confirm('هتقفل السيشن وتخصم الغياب تلقائي. متأكد؟'))return;
+    const {data,error}=await db.rpc('close_session',{p_session_id:b.dataset.close});
+    if(error)return alert('خطأ: '+error.message);
+    alert('اتقفلت السيشن. عدد الغياب اللي اتخصم: '+data); sessionsTab();
+  });
+}
+
+async function pointsTab(user){
+  const {data}=await db.from('students').select('id,full_name,student_code').order('full_name'); students=data||[];
+  $('#pane').innerHTML=`<div class="card"><h2>بونص / ماينص / تصحيح</h2>
+  <select id="stu">${students.map(s=>`<option value="${s.id}">${esc(s.full_name)} - ${esc(s.student_code)}</option>`).join('')}</select>
+  <div class="row"><select id="kind"><option value="bonus">بونص (+)</option><option value="penalty">ماينص (-)</option><option value="correction">تصحيح (اكتب الإشارة بنفسك)</option></select>
+  <input id="pt" type="number" placeholder="عدد النقاط"></div>
+  <input id="rs" placeholder="السبب (إجباري)"><button id="add">سجّل</button><div id="res"></div>
+  <small>السجل مبيتعدلش ولا بيتمسح. أي غلط بيتصلح بسطر تصحيح.</small></div>`;
+  $('#add').onclick=async()=>{
+    let n=parseInt($('#pt').value,10),k=$('#kind').value,reason=$('#rs').value.trim();
+    if(!n||!reason){$('#res').className='msg bad';$('#res').textContent='اكتب النقاط والسبب.';return}
+    if(k==='bonus')n=Math.abs(n); if(k==='penalty')n=-Math.abs(n);
+    const {error}=await db.from('points_ledger').insert({student_id:$('#stu').value,points:n,reason,rule_code:k==='correction'?null:k,source:k==='correction'?'correction':'manual',created_by:user.id});
+    $('#res').className=error?'msg bad':'msg ok'; $('#res').textContent=error?('خطأ: '+error.message):'اتسجلت النقاط.';
+    if(!error){$('#pt').value='';$('#rs').value=''}
+  };
+}
+
+async function ledgerTab(){
+  const {data}=await db.from('points_ledger').select('created_at,points,reason,source,students(full_name,student_code)').order('created_at',{ascending:false}).limit(300);
+  $('#pane').innerHTML=`<div class="card wrap"><h2>سجل كل النقاط</h2><table><tr><th>التاريخ</th><th>الطالب</th><th>السبب</th><th>النقاط</th><th>النوع</th></tr>
+  ${(data||[]).map(r=>`<tr><td>${fmt(r.created_at)}</td><td>${esc(r.students.full_name)}</td><td>${esc(r.reason)}</td><td>${pts(r.points)}</td><td>${{auto:'تلقائي',manual:'يدوي',correction:'تصحيح'}[r.source]}</td></tr>`).join('')}</table></div>`;
+}
+
+/* ---------- Router ---------- */
+async function boot(){
+  if(params.get('t'))return attendPage(params.get('t'));
+  if(params.has('record'))return recordPage();
+  const {data:{session}}=await db.auth.getSession();
+  if(!session)return loginPage();
+  const {data:isAdmin}=await db.rpc('is_admin');
+  if(!isAdmin){await db.auth.signOut();return loginPage()}
+  adminPage(session.user);
+}
+boot();
+</script>
+</body>
+</html>
