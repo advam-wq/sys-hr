@@ -2,7 +2,7 @@
 <html lang="ar" dir="rtl">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-qGftvPsCk3Cu7HIj3WGAtWC2IfvjvGTGWE+wNp0be84=' 'sha256-xUHvBjJ4hahBW8qN9gceFBibSFUzbe9PNttUvehITzY=' 'sha256-PRvqN0qxtwPMXEEFNY7sY8RGXv3Fc5MdwRbjSgoZDBs=' 'sha256-tbs2BmH0ePD/b/oRUA2M5eK2qvb3KII3zco6rJVIA1o=' 'sha256-y0GoUNQ/sjBoXWpAD+HnDL0BDZa2nsvQppqV98f9LKw=' 'sha256-LvUPJlCiu2F9RxJZ7vAXn1G8rgIfu0zFfRJZnY6uHBU='; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src https://lyfhdyhxqrgvdoongyfx.supabase.co wss://lyfhdyhxqrgvdoongyfx.supabase.co; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-qGftvPsCk3Cu7HIj3WGAtWC2IfvjvGTGWE+wNp0be84=' 'sha256-xUHvBjJ4hahBW8qN9gceFBibSFUzbe9PNttUvehITzY=' 'sha256-PRvqN0qxtwPMXEEFNY7sY8RGXv3Fc5MdwRbjSgoZDBs=' 'sha256-tbs2BmH0ePD/b/oRUA2M5eK2qvb3KII3zco6rJVIA1o=' 'sha256-y0GoUNQ/sjBoXWpAD+HnDL0BDZa2nsvQppqV98f9LKw=' 'sha256-MBaUmDYPtnZzgTx8rImZXK47FvSz3RMk0B88eEH71zA='; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src https://lyfhdyhxqrgvdoongyfx.supabase.co wss://lyfhdyhxqrgvdoongyfx.supabase.co; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A//www.w3.org/2000/svg%27%20viewBox%3D%270%200%2064%2064%27%3E%3Crect%20width%3D%2764%27%20height%3D%2764%27%20rx%3D%2714%27%20fill%3D%27%23ffc400%27/%3E%3Ctext%20x%3D%2732%27%20y%3D%2747%27%20font-size%3D%2742%27%20font-weight%3D%27700%27%20text-anchor%3D%27middle%27%20font-family%3D%27Arial%2Csans-serif%27%20fill%3D%27%23000%27%3ES%3C/text%3E%3C/svg%3E">
@@ -197,7 +197,7 @@ const fetchTO=async(url,opts)=>{
 };
 const db=supabase.createClient(SUPABASE_URL,SUPABASE_KEY,{auth:{flowType:'implicit',detectSessionInUrl:true},global:{fetch:fetchTO}});
 let recovery=/type=recovery/.test(location.hash); let linkError=new URLSearchParams(location.hash.slice(1)).get('error_code');
-db.auth.onAuthStateChange(ev=>{if(ev==='PASSWORD_RECOVERY')recovery=true});
+/* recovery is only for the tab that opened the email link: supabase-js also broadcasts PASSWORD_RECOVERY to other open tabs */
 const $=s=>document.querySelector(s), app=$('#app'), dlg=$('#dlg');
 const esc=t=>String(t??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmt=d=>new Date(d).toLocaleString('ar-EG',{dateStyle:'medium',timeStyle:'short'});
@@ -340,7 +340,8 @@ const fe=e=>{console.error(e);const m=String(e&&e.message||'');
   if(/session closed/i.test(m))return 'السيشن مقفولة.';
   if(/not in session committee/i.test(m))return 'الطالب مش من لجنة السيشن دي.';
   if(/cancelled/.test(m))return '';
-  if(/weak password/i.test(m))return 'الباسورد ضعيف. '+PW_HINT;
+  if(/weak password/i.test(m))return 'الباسورد ضعيف. '+TEMP_HINT;
+  if(/password should|weak_password|known to be weak/i.test(m))return 'السيرفر رفض الباسورد ده لأنه قصير أو سهل. جرّب واحد أطول.';
   if(/already an admin/i.test(m))return 'ده أدمن بالفعل.';
   if(/last super admin/i.test(m))return 'مينفعش تشيل آخر سوبر أدمن.';
   if(/points out of range/i.test(m))return 'النقاط لازم تكون بين -100 و100.';
@@ -393,6 +394,7 @@ function loginPage(){
   $('#go').onclick=()=>busy($('#go'),async()=>{
     const {error}=await db.auth.signInWithPassword({email:$('#em').value,password:$('#pw').value});
     if(error){$('#res').className='msg bad';$('#res').textContent=/fetch|network/i.test(error.message)?'مفيش اتصال بالسيرفر. افتح الملف من رابط على الإنترنت مش من داخل تطبيق Claude.':'الإيميل أو الباسورد غلط.';return}
+    recovery=false;
     await boot();
   });
   ['em','pw'].forEach(id=>$('#'+id).addEventListener('keydown',e=>{if(e.key==='Enter')$('#go').click()}));
@@ -708,7 +710,7 @@ function accountTab(user){
   <div class="card"><h2>التحقق بخطوتين</h2><div id="mfaBox"></div></div>`;
   $('#go').onclick=async()=>{
     const a=$('#np').value,b=$('#np2').value,r=$('#res');
-    if(!strongPw(a))return say(r,false,'الباسورد ضعيف. '+PW_HINT);
+    if(!okPw(a))return say(r,false,'الباسورد ضعيف. '+PW_HINT);
     if(a!==b)return say(r,false,'الباسوردين مش زي بعض.');
     const {error}=await db.auth.updateUser({password:a});
     if(error)return say(r,false,/same/i.test(error.message||'')?'الباسورد ده هو نفس الحالي. اختار واحد جديد.':fe(error));
@@ -759,7 +761,7 @@ async function adminsTab(user){
     const r=$('#res'),email=$('#ae').value.trim(),pw=$('#ap').value,name=$('#an').value.trim();
     if(!name||!email)return say(r,false,'اكتب الاسم والإيميل.');
     if(needsC()&&!$('#ac').value)return say(r,false,'اختار اللجنة.');
-    if(!strongPw(pw))return say(r,false,'الباسورد المؤقت ضعيف. '+PW_HINT);
+    if(!strongPw(pw))return say(r,false,'الباسورد المؤقت ضعيف. '+TEMP_HINT);
     const {data:res,error}=await sens(()=>db.rpc('create_admin',{p_email:email,p_temp_password:pw,p_name:name,p_role:$('#ar').value,p_committee:needsC()?$('#ac').value:null}));
     if(error)return say(r,false,/cancelled/.test(error.message||'')?'اتلغت العملية.':fe(error));
     await adminsTab(user);
@@ -823,7 +825,9 @@ async function dashTab(){
 /* ---------- Router ---------- */
 /* ---------- Security: MFA, forced password change, re-authentication, idle timeout ---------- */
 const strongPw=p=>p.length>=12&&/[a-z]/.test(p)&&/[A-Z]/.test(p)&&/[0-9]/.test(p);
-const PW_HINT='12 حرف على الأقل، فيها حرف كبير وحرف صغير ورقم.';
+const TEMP_HINT='12 حرف على الأقل، فيها حرف كبير وحرف صغير ورقم.';
+const okPw=p=>p.length>=8&&/[a-zA-Z]/.test(p)&&/[0-9]/.test(p);
+const PW_HINT='8 حروف على الأقل، فيها حروف إنجليزي وأرقام.';
 let idleT=null, idleOn=false; const IDLE_MS=30*60*1000;
 function armIdle(){idleOn=true;clearTimeout(idleT);idleT=setTimeout(async()=>{await db.auth.signOut();location.reload()},IDLE_MS)}
 ['click','keydown','touchstart','scroll'].forEach(ev=>document.addEventListener(ev,()=>{if(idleOn)armIdle()},{passive:true,capture:true}));
@@ -894,7 +898,7 @@ function forcePwPage(){
   <button id="go">حفظ</button><div id="res"></div></div>`;
   $('#go').onclick=async()=>{
     const a=$('#np').value,b=$('#np2').value,r=$('#res');
-    if(!strongPw(a))return say(r,false,'الباسورد ضعيف. '+PW_HINT);
+    if(!okPw(a))return say(r,false,'الباسورد ضعيف. '+PW_HINT);
     if(a!==b)return say(r,false,'الباسوردين مش زي بعض.');
     const {error}=await db.auth.updateUser({password:a});
     if(error)return say(r,false,/same/i.test(error.message||'')?'اختار باسورد غير المؤقت.':fe(error));
@@ -913,7 +917,7 @@ async function recoveryPage(){
   $('#cancel').onclick=async()=>{await db.auth.signOut();recovery=false;location.href=location.pathname};
   $('#go').onclick=async()=>{
     const a=$('#np').value,b=$('#np2').value,r=$('#res');
-    if(!strongPw(a))return say(r,false,'الباسورد ضعيف. '+PW_HINT);
+    if(!okPw(a))return say(r,false,'الباسورد ضعيف. '+PW_HINT);
     if(a!==b)return say(r,false,'الباسوردين مش زي بعض.');
     if(needMfa){
       const {data:f}=await db.auth.mfa.listFactors(); const fac=((f&&f.totp)||[]).find(x=>x.status==='verified');
